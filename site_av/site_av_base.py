@@ -706,16 +706,60 @@ class SiteAvBase:
             return safe_fallback_trans(text)
         return res_single
 
+    @staticmethod
+    def _ollama_model_load_status(api_url, model):
+        if not isinstance(api_url, str) or not isinstance(model, str) or not model.strip():
+            return 'UNKNOWN'
+
+        try:
+            chat_url = urlparse(api_url)
+            host = chat_url.hostname
+            _ = chat_url.port  # Malformed ports raise ValueError.
+            path = chat_url.path.removesuffix('/')
+            if (chat_url.scheme not in ('http', 'https') or not host or any(char.isspace() for char in host)
+                    or not path.endswith('/api/chat')):
+                return 'UNKNOWN'
+
+            ps_url = chat_url._replace(path=path.removesuffix('chat') + 'ps', fragment='').geturl()
+            response = requests.get(ps_url, timeout=3, allow_redirects=False)
+            if response.status_code != 200:
+                return 'UNKNOWN'
+            data = response.json()
+        except (ValueError, requests.exceptions.RequestException):
+            return 'UNKNOWN'
+
+        models = data.get('models') if isinstance(data, dict) else None
+        if not isinstance(models, list):
+            return 'UNKNOWN'
+
+        def tagged(name):
+            return name if ':' in name.rsplit('/', 1)[-1] else f'{name}:latest'
+
+        requested = tagged(model)
+        loaded = False
+        for entry in models:
+            if not isinstance(entry, dict):
+                return 'UNKNOWN'
+            names = [name for name in (entry.get('model'), entry.get('name')) if isinstance(name, str) and name.strip()]
+            if not names:
+                return 'UNKNOWN'
+            if any(tagged(name) == requested for name in names):
+                loaded = True
+        return 'LOADED' if loaded else 'NOT_LOADED'
+
     @classmethod
     def _call_single_ollama(cls, text, num_ctx_val):
         """Ollama API 단일 호출 및 결과 정제 내부 헬퍼"""
         payload = {
             "model": cls.config.get('ollama_model', 'gemma2:27b'),
             "messages": [
-                {"role": "system", "content": cls.config.get('ollama_system_prompt', '')},
-                {"role": "user", "content": text}
+                {
+                    "role": "user",
+                    "content": f"{cls.config.get('ollama_system_prompt') or ''}\n\n[번역할 원문]\n{text}",
+                },
             ],
             "stream": False,
+            "think": bool(cls.MetadataSetting.get_bool('jav_censored_ollama_think')),
             "options": {
                 "temperature": cls.config.get('ollama_temp', 0.2),
                 "top_p": cls.config.get('ollama_top_p', 0.95),
@@ -726,13 +770,18 @@ class SiteAvBase:
         }
 
         api_url = cls.config.get('ollama_url', 'http://ollama:11434/api/chat')
+        # Thinking OFF 장문 실측 기준 0.06초/자에 25% 여유를 반영한다.
+        timeout = max(120, (len(text) * 3 + 39) // 40)
 
         try:
             target_preview = text.replace('\n', ' ')[:35]
-            logger.debug(f"[{cls.site_name}] [Ollama] 요청 전송 (길이: {len(text)}자, num_ctx: {num_ctx_val}) ➔ 원문: '{target_preview}...'")
-            
             with cls._ollama_lock:
-                response = requests.post(api_url, json=payload, timeout=120) 
+                load_status = cls._ollama_model_load_status(api_url, payload['model'])
+                if load_status == 'NOT_LOADED':
+                    timeout += 200
+                logger.debug("[%s] [Ollama] 요청 전송 (길이: %s자, num_ctx: %s, 로딩 상태: %s, 타임아웃: %s초) ➔ 원문: '%s...'",
+                             cls.site_name, len(text), num_ctx_val, load_status, timeout, target_preview)
+                response = requests.post(api_url, json=payload, timeout=timeout)
                 if response.status_code != 200:
                     logger.error(f"[{cls.site_name}] [Ollama] HTTP Error: {response.status_code}. Response: {response.text[:200]}")
                     response.raise_for_status()
@@ -777,7 +826,7 @@ class SiteAvBase:
             return fixed_output
 
         except requests.exceptions.Timeout:
-            logger.error(f"[{cls.site_name}] [Ollama] 타임아웃 발생 (120초)")
+            logger.error(f"[{cls.site_name}] [Ollama] 타임아웃 발생 ({timeout}초)")
             return None
         except requests.exceptions.ConnectionError:
             logger.error(f"[{cls.site_name}] [Ollama] 서버 연결 실패 ({api_url})")
@@ -953,10 +1002,13 @@ class SiteAvBase:
                 payload = {
                     "model": cls.config.get('ollama_model', 'gemma4:12b'),
                     "messages": [
-                        {"role": "system", "content": strict_name_prompt},
-                        {"role": "user", "content": clean_name}
+                        {
+                            "role": "user",
+                            "content": f"{strict_name_prompt}\n\n[번역할 원문]\n{clean_name}",
+                        },
                     ],
                     "stream": False,
+                    "think": bool(cls.MetadataSetting.get_bool('jav_censored_ollama_think')),
                     "options": {
                         "temperature": 0.1,
                         "top_p": 0.9,
@@ -978,7 +1030,8 @@ class SiteAvBase:
                             if '->' in cleaned:
                                 cleaned = cleaned.split('->')[-1].strip()
 
-                            if cleaned and cls.is_include_hangul(cleaned) and len(cleaned) <= 10:
+                            if cleaned and SiteUtilAv.is_include_hangul(cleaned) and len(cleaned) <= 10:
+                                cls._last_used_llm_model = payload["model"]
                                 logger.debug(f"[{cls.site_name}] LLM 인명 전용 음차 번역 성공: '{clean_name}' -> '{cleaned}'")
                                 return f"{cleaned}{suffix}"
                 except Exception as e_llm_name:
@@ -2482,6 +2535,12 @@ class SiteAvBase:
 
         if not is_user_poster and not final_image_sources.get('poster_source') and ps_url:
             final_image_sources['poster_source'] = ps_url
+
+        if cls.module_char == 'E' and not final_image_sources.get('poster_source') and pl_url:
+            portrait_source = cls.select_portrait_source([pl_url])
+            if portrait_source:
+                final_image_sources['poster_source'] = portrait_source
+                final_image_sources['original_poster_source'] = portrait_source
 
         # 랜드스케이프 소스 결정
         if should_process_landscape:
