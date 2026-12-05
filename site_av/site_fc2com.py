@@ -232,9 +232,57 @@ class SiteFc2com(SiteAvBase):
         # text_content() includes script/style bodies; remove them before flattening.
         # Work on a copy so other metadata/image selectors can still use the page.
         from copy import deepcopy
+
+        style_tokens = re.compile(r'''(/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[();])''', re.DOTALL)
+        importance = re.compile(r'!\s*important\s*$')
+        outside = {'block', 'inline', 'run-in'}
+        inside = {'flow', 'flow-root', 'table', 'flex', 'grid', 'ruby'}
+        single_values = outside | inside | set((
+            'none contents list-item inline-block inline-table inline-flex inline-grid '
+            'table-row-group table-header-group table-footer-group table-row table-cell '
+            'table-column-group table-column table-caption ruby-base ruby-text '
+            'ruby-base-container ruby-text-container inherit initial unset revert revert-layer '
+            '-webkit-box -webkit-inline-box'
+        ).split())
+
+        def hidden(style):
+            depth = 0
+            declaration = []
+            display, important = None, False
+            for token in style_tokens.split(style + ';'):
+                if token == ';' and depth == 0:
+                    prop, _, value = ''.join(declaration).partition(':')
+                    declaration.clear()
+                    if prop.strip().lower() != 'display':
+                        continue
+                    value = value.lower()
+                    priority = bool(importance.search(value))
+                    if important and not priority:
+                        continue
+                    value = importance.sub('', value).strip()
+                    words = value.split()
+                    keywords = set(words)
+                    multi = (len(words) == len(keywords) > 1 and keywords <= outside | inside | {'list-item'}
+                             and len(keywords & outside) <= 1 and len(keywords & inside) <= 1
+                             and ('list-item' not in keywords or keywords & inside <= {'flow', 'flow-root'}))
+                    if value in single_values or multi or value.startswith('var('):
+                        display, important = value, priority
+                else:
+                    if token == '(':
+                        depth += 1
+                    elif token == ')' and depth:
+                        depth -= 1
+                    declaration.append(' ' if token.startswith('/*') else token)
+            return display == 'none'
+
+        if hidden(element.get('style', '')):
+            return ''
         content = deepcopy(element)
         for node in content.xpath('.//script | .//style | .//iframe | .//noscript | .//template'):
             node.drop_tree()
+        for node in content.xpath('.//*[@style]'):
+            if hidden(node.get('style')):
+                node.drop_tree()
         return content.text_content().strip()
 
     @classmethod
