@@ -591,6 +591,14 @@ class SiteAvBase:
             cls.start_translation_work(entity)
         entity.extra_info.setdefault('ai_translator', 'Default (FF)')
 
+        excess_newlines = re.compile(r'\r?\n(?:[^\S\r\n]*\r?\n){2,}')
+        plot = getattr(entity, 'plot', None)
+        if isinstance(plot, str):
+            entity.plot = excess_newlines.sub('\n\n', plot)
+        original = getattr(entity, 'original', None)
+        if isinstance(original, dict) and isinstance(original.get('plot'), str):
+            original['plot'] = excess_newlines.sub('\n\n', original['plot'])
+
     @classmethod
     def trans(cls, text, source="ja", target="ko"):
         text = text.strip()
