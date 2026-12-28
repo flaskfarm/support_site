@@ -22,6 +22,7 @@ class ModuleSite(PluginModuleBase):
         'site_wavve_headers': '',
         'site_wavve_use_cache' : 'False',
         'site_wavve_cache_expiry' : '60',
+        'site_wavve_episode_max_pages' : '9',
         'site_wavve_filename_contentid' : 'False',
         'site_wavve_filename_contentid_list' : '',
         'site_wavve_credential_ttl' : '21600',
@@ -33,6 +34,7 @@ class ModuleSite(PluginModuleBase):
         'site_daum_headers': '',
         'site_daum_use_cache' : 'False',
         'site_daum_cache_expiry' : '60',
+        'site_daum_episode_max_followups' : '200',
         'site_daum_test' : '오버 더 레인보우',
         'site_tving_id' : '',
         'site_tving_pw' : '',
@@ -43,6 +45,7 @@ class ModuleSite(PluginModuleBase):
         'site_tving_proxy_url' : '',
         'site_tving_use_cache' : 'False',
         'site_tving_cache_expiry' : '60',
+        'site_tving_episode_max_pages' : '9',
         'site_tving_headers': '',
         'site_naver_key': '',
         'site_imgur_client_id': '',
@@ -276,7 +279,8 @@ class ModuleSite(PluginModuleBase):
         from .site_wavve import SiteWavve
         SiteWavve.initialize(
             P.ModelSetting.get_bool('site_wavve_use_cache'),
-            P.ModelSetting.get_int('site_wavve_cache_expiry')
+            P.ModelSetting.get_int('site_wavve_cache_expiry'),
+            P.ModelSetting.get_int('site_wavve_episode_max_pages'),
         )
 
     def __daum_init(self):
@@ -291,6 +295,10 @@ class ModuleSite(PluginModuleBase):
             P.ModelSetting.get('site_common_headers')
         )
 
+        from .site_daum_tv import SiteDaumTv
+        max_followups = P.ModelSetting.get_int('site_daum_episode_max_followups')
+        SiteDaumTv.episode_max_followups = 200 if max_followups is None else max(0, max_followups)
+
     def __tving_init(self):
         from . import SupportTving
         SupportTving.initialize(
@@ -304,7 +312,8 @@ class ModuleSite(PluginModuleBase):
         from .site_tving import SiteTving
         SiteTving.initialize(
             P.ModelSetting.get_bool('site_tving_use_cache'),
-            P.ModelSetting.get_int('site_tving_cache_expiry')
+            P.ModelSetting.get_int('site_tving_cache_expiry'),
+            P.ModelSetting.get_int('site_tving_episode_max_pages'),
         )
 
     def __naver_init(self):

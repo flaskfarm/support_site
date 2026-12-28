@@ -20,11 +20,15 @@ class SiteWavve(object):
 
     cache_enable = False
     cache_expiry = 60
+    episode_max_pages = 9
 
     @classmethod
-    def initialize(cls, cache_enable: bool = False, cache_expiry: int = 60) -> None:
+    def initialize(
+        cls, cache_enable: bool = False, cache_expiry: int = 60, episode_max_pages: int | None = None,
+    ) -> None:
         cls.cache_enable = cache_enable
         cls.cache_expiry = cache_expiry
+        cls.episode_max_pages = 9 if episode_max_pages is None else max(1, episode_max_pages)
 
     @classmethod
     def change_daum_channelname(cls, channelname):
@@ -170,11 +174,12 @@ class SiteWavveTv(SiteWavve):
             if logo_image:
                 show['thumb'].append(EntityThumb(aspect='logo', value=SiteUtil.normalize_url(logo_image), site=cls.site_name, score=100).as_dict())
 
-            page = 1
             epi = None
-            while True:
+            max_pages = cls.episode_max_pages if all_episode else 1
+            for page in range(1, max_pages + 1):
                 cache_key = f"wavve:tv:programs:{program_info['programid']}:episodes:page:{page}"
                 episode_data = caching(SupportWavve.vod_program_contents_programid, cache_key, cls.cache_expiry, cls.cache_enable)(program_info['programid'], page=page)
+                logger.debug("에피소드 조회: program_id=%s page=%s max_pages=%s", program_info['programid'], page, cls.episode_max_pages)
                 for epi in episode_data['list']:
                     try:
                         tmp = epi['episodenumber'].split('-')
@@ -194,10 +199,7 @@ class SiteWavveTv(SiteWavve):
                         'premiered' : epi['releasedate'],
                         'title' : epi['episodetitle'],
                     }
-                page += 1
-                if episode_data['pagecount'] == episode_data['count'] or page == 10:
-                    break
-                if all_episode == False:
+                if episode_data['pagecount'] == episode_data['count']:
                     break
             # 방송정보에 없는 데이터 에피소드에서 빼서 입력
             if epi:
@@ -222,7 +224,7 @@ class SiteWavveTv(SiteWavve):
         logger.debug(f'Wavve TV info: {code=} {all_episode=}')
         cache_key = f"wavve:tv:info:{code[2:]}"
         if all_episode:
-            cache_key += f":episodes:all"
+            cache_key += f":episodes:pages:{cls.episode_max_pages}"
         else:
             cache_key += f":episodes:page:1"
         if cached := caching(lambda: None, cache_key, cache_enable=cls.cache_enable, print_log=True)():

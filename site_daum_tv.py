@@ -15,6 +15,7 @@ from .setup import *
 class SiteDaumTv(SiteDaum):
 
     module_char = 'K'
+    episode_max_followups = 200
     weekdays = {0: '월', 1: '화', 2: '수', 3: '목', 4: '금', 5: '토', 6: '일'}
     default_query = {
         'w': 'tv',
@@ -61,7 +62,7 @@ class SiteDaumTv(SiteDaum):
     @classmethod
     def info(cls, code: str, title: str = '') -> dict[str, str | dict]:
         logger.debug(f"Daum TV info: {code=} {title=}")
-        cache_key = f"daum:tv:info:{code[2:]}"
+        cache_key = f"daum:tv:info:{code[2:]}:followups:{cls.episode_max_followups}"
         try:
             if cached := caching(lambda: None, cache_key, cache_enable=cls.cache_enable, print_log=True)():
                 return cached
@@ -623,7 +624,8 @@ class SiteDaumTv(SiteDaum):
             - 날짜형 회차: 가능한 회차 목록을 모두 수집
                 - 날짜 회차 형식은 spId 필요
         '''
-        cache_key = f"daum:tv:show:{spid}:episodes"
+        max_followups = cls.episode_max_followups
+        cache_key = f"daum:tv:show:{spid}:episodes:followups:{max_followups}"
         if cached := caching(lambda: None, cache_key, cache_enable=cls.cache_enable)():
             # 캐시로 불러온 JSON 데이터는 key 타입이 str, 원래대로 int로 변환
             for ep_number in tuple(cached.keys()):
@@ -663,19 +665,10 @@ class SiteDaumTv(SiteDaum):
                         'premiered': cached or 'unknown',
                     }
                 }
-        else:
-            '''
-            날짜형 회차
-
-            무엇이든 물어보세요
-            2025.01.20.
-            2025.01.21.
-
-            모든 회차, 회차 목록 페이지 접속 횟수 200회 제한
-            '''
+        elif max_followups:
+            # 첫 목록을 제외한 추가 요청 횟수를 제한한다.
             counter = 0
-            max_counter = 200
-            for _ in range(max_counter):
+            for _ in range(max_followups):
                 try:
                     next_epno_page = SiteDaum.get_tree(last_ep_url)
                     page_last_episode_no, page_last_episode_url = cls.parse_episode_list(next_epno_page, episodes, spid, title)

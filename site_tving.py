@@ -95,11 +95,15 @@ class SiteTving(object):
 
     cache_enable = False
     cache_expiry = 60
+    episode_max_pages = 9
 
     @classmethod
-    def initialize(cls, cache_enable: bool = False, cache_expiry: int = 60) -> None:
+    def initialize(
+        cls, cache_enable: bool = False, cache_expiry: int = 60, episode_max_pages: int | None = None,
+    ) -> None:
         cls.cache_enable = cache_enable
         cls.cache_expiry = cache_expiry
+        cls.episode_max_pages = 9 if episode_max_pages is None else max(1, episode_max_pages)
 
     @classmethod
     def change_to_premiered(cls, broadcast_date):
@@ -159,32 +163,30 @@ class SiteTvingTv(SiteTving):
                         show['thumb'].append(EntityThumb(aspect='banner', value=cls.tving_base_image + img['url'], site=cls.site_name, score=tmp_score).as_dict())
                     elif img['code'] in ['CAIP2000']: #square
                         show['thumb'].append(EntityThumb(aspect='square', value=cls.tving_base_image + img['url'], site=cls.site_name, score=tmp_score).as_dict())
-            if True:
-                page = 1
-                while True:
-                    cache_key = f"tving:tv:programs:{program_info['code']}:episodes:page:{page}"
-                    episode_data = caching(SupportTving.get_frequency_programid, cache_key, cls.cache_expiry, cls.cache_enable)(program_info['code'], page=page)
-                    for epi_all in episode_data['result']:
-                        try:
-                            epi = epi_all['episode']
-                            epi_num = epi['frequency']
-                            if epi_num not in show['extra_info']['episodes']:
-                                show['extra_info']['episodes'][epi_num] = {}
+            for page in range(1, cls.episode_max_pages + 1):
+                cache_key = f"tving:tv:programs:{program_info['code']}:episodes:page:{page}"
+                episode_data = caching(SupportTving.get_frequency_programid, cache_key, cls.cache_expiry, cls.cache_enable)(program_info['code'], page=page)
+                logger.debug("에피소드 조회: program_id=%s page=%s max_pages=%s", program_info['code'], page, cls.episode_max_pages)
+                for epi_all in episode_data['result']:
+                    try:
+                        epi = epi_all['episode']
+                        epi_num = epi['frequency']
+                        if epi_num not in show['extra_info']['episodes']:
+                            show['extra_info']['episodes'][epi_num] = {}
 
-                            tmp = cls.tving_base_image + epi['image'][0]['url'] if len(epi['image']) > 0 else ''
-                            show['extra_info']['episodes'][epi_num][cls.site_name] = {
-                                'code' : cls.module_char + cls.site_char + epi['code'],
-                                'thumb' : tmp,
-                                'plot' : epi['synopsis']['ko'],
-                                'premiered' : cls.change_to_premiered(epi['broadcast_date']),
-                                'title' : '',
-                            }
-                        except Exception as e:
-                            logger.error(f"Exception:{str(e)}")
-                            logger.error(traceback.format_exc())
-                    page += 1
-                    if episode_data['has_more'] == 'N' or page == 10:
-                        break
+                        tmp = cls.tving_base_image + epi['image'][0]['url'] if len(epi['image']) > 0 else ''
+                        show['extra_info']['episodes'][epi_num][cls.site_name] = {
+                            'code' : cls.module_char + cls.site_char + epi['code'],
+                            'thumb' : tmp,
+                            'plot' : epi['synopsis']['ko'],
+                            'premiered' : cls.change_to_premiered(epi['broadcast_date']),
+                            'title' : '',
+                        }
+                    except Exception as e:
+                        logger.error(f"Exception:{str(e)}")
+                        logger.error(traceback.format_exc())
+                if episode_data['has_more'] == 'N':
+                    break
         except Exception as e:
             logger.error(f"Exception:{str(e)}")
             logger.error(traceback.format_exc())
@@ -213,7 +215,7 @@ class SiteTvingTv(SiteTving):
                     for item in (band.get("items") or []):
                         if not isinstance(item, dict):
                             continue
-                            
+
                         refined_keyword = keyword.replace(' ', '').lower()
                         refined_name = item.get("title").replace(' ', '').lower()
                         if not (
@@ -299,7 +301,7 @@ class SiteTvingTv(SiteTving):
     @classmethod
     def info(cls, code):
         logger.debug(f'Tving TV info: {code=}')
-        cache_key = f"tving:tv:info:{code}"
+        cache_key = f"tving:tv:info:{code}:pages:{cls.episode_max_pages}"
         if cached := caching(lambda: None, cache_key, cache_enable=cls.cache_enable, print_log=True)():
             return cached
         try:
@@ -379,7 +381,7 @@ class SiteTvingMovie(SiteTving):
             #logger.debug(json.dumps(search_list, indent=4))
             result_list = []
             if search_list:
-                for band in search_list:  
+                for band in search_list:
                     if not isinstance(band, dict):
                         continue
 
@@ -387,7 +389,7 @@ class SiteTvingMovie(SiteTving):
                         continue
 
                     items = band.get("items") or []
-                    for idx, item in enumerate(items): 
+                    for idx, item in enumerate(items):
                         if not isinstance(item, dict):
                             continue
                         entity = EntitySearchItemMovie(cls.site_name)
