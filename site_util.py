@@ -744,9 +744,9 @@ def caching(func: Callable, key: str = None, expiry: int = None, cache_enable: b
                     if print_log:
                         logger.debug(f'Cache hit: {key}')
                     # 캐시로 불러온 데이터는 key 타입이 str 이기 때문에 다시 정수로 변환 (타 플러그인에서 int로 처리할 수 있도록)
-                    if key and key.endswith(':episodes'):
+                    if key and (key.endswith(':episodes') or key.rpartition(':')[0].endswith(':episodes:followups')):
                         # 회차 캐시는 결과 자체가 회차 dict
-                        episodes = result  
+                        episodes = result
                     else:
                         episodes = deep_get(result, ('data', 'extra_info', 'episodes'))
                     if episodes:

@@ -627,9 +627,6 @@ class SiteDaumTv(SiteDaum):
         max_followups = cls.episode_max_followups
         cache_key = f"daum:tv:show:{spid}:episodes:followups:{max_followups}"
         if cached := caching(lambda: None, cache_key, cache_enable=cls.cache_enable)():
-            # 캐시로 불러온 JSON 데이터는 key 타입이 str, 원래대로 int로 변환
-            for ep_number in tuple(cached.keys()):
-                cached[int(ep_number)] = cached.pop(ep_number)
             return cached
         episodes = {}
         # 첫번째 페이지의 회차 목록
