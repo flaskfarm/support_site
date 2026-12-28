@@ -27,6 +27,7 @@
   <div id="site_daum_use_proxy_div" class="collapse">
   {{ macros.setting_input_text('site_daum_proxy_url', 'Proxy URL', value=arg['site_daum_proxy_url']) }}
   </div>
+  {{ macros.setting_input_int('site_daum_episode_max_followups', '회차 목록 최대 추가 조회 횟수', value=arg['site_daum_episode_max_followups'], min=0, desc=['첫 목록을 제외한 추가 조회 횟수. 0이면 추가로 요청하지 않음', '날짜형 회차 또는 캐시 사용 시 적용. 기본값 200']) }}
   {{ macros.setting_checkbox('site_daum_use_cache', 'Cache 사용', value=arg['site_daum_use_cache'], desc=None) }}
   <div id="site_daum_use_cache_div" class="collapse">
   {{ macros.setting_input_int('site_daum_cache_expiry', 'Cache 수명', desc=['단위: 초'], value=arg['site_daum_cache_expiry']) }}
@@ -45,6 +46,7 @@
     {{ macros.setting_input_int('site_wavve_credential_ttl', 'Credential 유효 시간', desc=['크리덴셜 만료 판단 기준 시간', '설정 시간 경과 시 자동 갱신 시도', '단위: 초, 최소값: 300'], value=arg['site_wavve_credential_ttl'], min=300) }}
     {{ macros.setting_input_int('site_wavve_credential_cooldown', 'Credential 갱신 유예 시간', desc=['로그인 실패 시 잦은 재시도를 방지하기 위한 최소 대기 시간', '단위: 초, 최소값: 300'], value=arg['site_wavve_credential_cooldown'], min=300) }}
   </div>
+  {{ macros.setting_input_int('site_wavve_episode_max_pages', '회차 조회 최대 페이지', value=arg['site_wavve_episode_max_pages'], min=1, desc=['TV 메타데이터 요청당 최신 회차부터 조회할 페이지 수', '기본값 9']) }}
   {{ macros.setting_checkbox('site_wavve_use_cache', 'Cache 사용', value=arg['site_wavve_use_cache'], desc=None) }}
   <div id="site_wavve_use_cache_div" class="collapse">
     {{ macros.setting_input_int('site_wavve_cache_expiry', 'Cache 수명', desc=['단위: 초'], value=arg['site_wavve_cache_expiry']) }}
@@ -69,6 +71,7 @@
   <div id="site_tving_use_proxy_div" class="collapse">
     {{ macros.setting_input_text('site_tving_proxy_url', 'Proxy URL', value=arg['site_tving_proxy_url'], desc=None) }}
   </div>
+  {{ macros.setting_input_int('site_tving_episode_max_pages', '회차 조회 최대 페이지', value=arg['site_tving_episode_max_pages'], min=1, desc=['TV 메타데이터 요청당 최신 회차부터 조회할 페이지 수', '기본값 9']) }}
   {{ macros.setting_checkbox('site_tving_use_cache', 'Cache 사용', value=arg['site_tving_use_cache'], desc=None) }}
   <div id="site_tving_use_cache_div" class="collapse">
   {{ macros.setting_input_int('site_tving_cache_expiry', 'Cache 수명', desc=['단위: 초'], value=arg['site_tving_cache_expiry']) }}
