@@ -280,18 +280,20 @@ class UtilNfo(object):
             
             # 배우
             if actors := info.get('actor'):
+                is_av = yaml_data['code'].startswith(('C', 'E', 'W'))
                 for item in actors:
                     name_ko_val = clean_str(item.get('name_ko', ''))
                     name_org_val = clean_str(item.get('name_org') or item.get('originalname', ''))
                     name_en_val = clean_str(item.get('name_en', ''))
                     display_name = name_ko_val or name_org_val or clean_str(item.get('name', ''))
 
+                    role = clean_str(item.get('role', '출연' if is_av else ''))
                     role_dict = {
                         'name': display_name,
                         'name_ko': name_ko_val,
                         'name_org': name_org_val,
                         'name_en': name_en_val,
-                        'role': name_org_val or clean_str(item.get('role', '출연')),
+                        'role': (name_org_val or role) if is_av else role,
                         'photo': clean_str(item.get('thumb', ''))
                     }
                     yaml_data['roles'].append(role_dict)
