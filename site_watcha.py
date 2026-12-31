@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from urllib.parse import quote, quote_plus
 
 from . import SiteUtil
-from .site_util import caching, encode_base64
+from .site_util import (caching, encode_base64, merge_configured_headers,
+                        parse_configured_headers)
 from .entity_base import (EntityActor, EntityMovie2, EntityReview,
                           EntitySearchItemFtv, EntitySearchItemMovie,
                           EntityShow, EntityThumb)
@@ -17,7 +18,7 @@ class SiteWatcha(object):
     site_name = 'watcha'
     site_base_url = 'https://thetvdb.com'
 
-    default_headers = {
+    _builtin_headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
         'X-Frograms-Client-Version': '2.1.0',
         'X-Frograms-Client': 'Galaxy-Web-App',
@@ -27,6 +28,7 @@ class SiteWatcha(object):
         'X-Frograms-Version': '2.1.0',
         'X-Frograms-Device-Name': 'Chrome:142.0.0.0 Windows:NT 10.0'
     }
+    default_headers = _builtin_headers.copy()
 
     IMAGE_QUALITIES = ['xlarge', 'large', 'medium', 'small']
     POSTER_QUALITIES = ['hd', *IMAGE_QUALITIES]
@@ -45,12 +47,10 @@ class SiteWatcha(object):
         cls._watcha_cookie = {key:morsel.value for key, morsel in cookies.items()}
         cls._use_proxy = use_proxy
         cls._proxy_url = proxy_url if cls._use_proxy else None
-        load_headers = headers if headers else common_headers
-        try:
-            if load_headers.strip():
-                cls.default_headers = json.loads(load_headers)
-        except Exception:
-            logger.warning(f'헤더 값을 확인하세요: {load_headers=}')
+        configured = parse_configured_headers(headers or common_headers)
+        cls.default_headers = (
+            cls._builtin_headers.copy() if configured is None else merge_configured_headers({}, configured)
+        )
         cls.cache_enable = cache_enable
         cls.cache_expiry = cache_expiry
 
