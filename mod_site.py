@@ -3,6 +3,7 @@ import secrets
 import sqlite3
 import time
 
+from curl_cffi.requests import Headers
 from flask import session
 
 from .setup import *
@@ -67,6 +68,8 @@ class ModuleSite(PluginModuleBase):
         'site_naver_login_access_token' : '',
         'site_naver_login_access_token_time' : '',
         'site_common_loose_match_shows' : '',
+        'site_common_max_concurrency' : '6',
+        'site_common_host_concurrency' : '2',
         'site_common_headers' : '{"sec-fetch-user":"?1","sec-fetch-dest":"document","priority":"u=0, i","accept-language":"ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7","accept-encoding":"gzip, br","sec-ch-ua":"\"Chromium\";v=\"124\", \"Google Chrome\";v=\"124\", \"Not-A.Brand\";v=\"99\"","sec-ch-ua-mobile":"?0","sec-ch-ua-platform":"\"macOS\"","upgrade-insecure-requests":"1","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36","accept":"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7","sec-fetch-site":"none","sec-fetch-mode":"navigate"}',
         'site_tmdb_api_key' : '',
         'site_tmdb_image_sizes' : '',
@@ -203,6 +206,8 @@ class ModuleSite(PluginModuleBase):
         return '', 404
 
     def setting_save_after(self, change_list):
+        flag_util = False
+        flag_common_headers = False
         flag_wavve = False
         flag_daum = False
         flag_tving = False
@@ -210,6 +215,10 @@ class ModuleSite(PluginModuleBase):
         flag_watcha = False
         flag_tmdb = False
         for item in change_list:
+            if item.startswith('site_common_'):
+                flag_util = True
+                if item == 'site_common_headers':
+                    flag_common_headers = True
             if item.startswith('site_wavve_'):
                 flag_wavve = True
             if item != 'site_daum_test' and item.startswith('site_daum_'):
@@ -223,21 +232,25 @@ class ModuleSite(PluginModuleBase):
             if item.startswith('site_tmdb_'):
                 flag_tmdb = True
 
-        self.__util_init()
+        if flag_util:
+            self.__util_init()
 
         if flag_wavve:
             self.__wavve_init()
-        if flag_daum:
+        elif flag_common_headers:
+            self.__wavve_refresh_headers()
+        if flag_daum or flag_common_headers:
             self.__daum_init()
-        if flag_tving:
+        if flag_tving or flag_common_headers:
             self.__tving_init()
         if flag_naver:
             self.__naver_init()
-        if flag_watcha:
+        if flag_watcha or flag_common_headers:
             self.__watcha_init()
         if flag_tmdb:
             self.__tmdb_init()
-        
+        if flag_common_headers:
+            self.__melon_init()
 
     def plugin_load(self):
         self.__util_init()
@@ -260,6 +273,17 @@ class ModuleSite(PluginModuleBase):
         from . import SupportWavve
         if api := getattr(SupportWavve, 'api', None):
             api.close_sessions()
+
+    def __wavve_refresh_headers(self):
+        from . import SupportWavve
+        from .site_util import get_default_headers
+
+        headers = get_default_headers(P.ModelSetting.get('site_wavve_headers'))
+        SupportWavve.default_headers = headers
+        if SupportWavve.session is not None:
+            SupportWavve.session.headers = Headers(headers)
+        if SupportWavve.api is not None:
+            SupportWavve.api.default_headers = headers
 
     def __wavve_init(self):
         from . import SupportWavve
@@ -345,7 +369,9 @@ class ModuleSite(PluginModuleBase):
         from .site_util import SiteUtil
         SiteUtil.initialize(
             P.ModelSetting.get('site_common_headers'),
-            P.ModelSetting.get('site_common_loose_match_shows')
+            P.ModelSetting.get('site_common_loose_match_shows'),
+            P.ModelSetting.get_int('site_common_max_concurrency'),
+            P.ModelSetting.get_int('site_common_host_concurrency'),
         )
 
     def __melon_init(self):

@@ -1,8 +1,12 @@
 import re
 import base64
+import contextlib
 import functools
+import threading
 import urllib.parse
-from typing import Any, Callable, Sequence
+from typing import Any
+from collections.abc import Callable, Generator, Mapping, Sequence
+from time import monotonic
 
 import lxml.html
 
@@ -13,8 +17,22 @@ import requests as binary_requests
 from curl_cffi import requests as curl_requests
 from curl_cffi.requests import BrowserType
 
+try:
+    from gevent import monkey as gevent_monkey
+except ImportError:
+    gevent_monkey = None
 
-default_headers: dict | None = None
+
+default_headers: dict[str, str | None] | None = None
+_MAX_GLOBAL_CONCURRENCY: int = 8
+_DEFAULT_GLOBAL_CONCURRENCY: int = 6
+_DEFAULT_HOST_CONCURRENCY: int = 2
+_DEFAULT_SLOT_TIMEOUT: float = 30.0
+_REQUEST_COND = threading.Condition()
+_GLOBAL_CONCURRENCY_LIMIT: int = _DEFAULT_GLOBAL_CONCURRENCY
+_HOST_CONCURRENCY_LIMIT: int = _DEFAULT_HOST_CONCURRENCY
+_GLOBAL_ACTIVE: int = 0
+_HOST_ACTIVE: dict[str, int] = {}
 
 
 class SiteUtil(object):
@@ -23,8 +41,19 @@ class SiteUtil(object):
     loose_match_shows: tuple | None = None
 
     @classmethod
-    def initialize(cls, common_headers: str = None, loose_match_shows: str = None) -> None:
-        cls.session = curl_requests.Session(impersonate=_get_latest_chrome())
+    def initialize(
+        cls,
+        common_headers: str = None,
+        loose_match_shows: str = None,
+        max_concurrency: int | str = _DEFAULT_GLOBAL_CONCURRENCY,
+        host_concurrency: int | str = _DEFAULT_HOST_CONCURRENCY,
+    ) -> None:
+        _configure_request_limits(max_concurrency, host_concurrency)
+        old_session = cls.session
+        cls.session = create_curl_session()
+        if old_session is not None:
+            with contextlib.suppress(Exception):
+                old_session.close()
         logger.debug('Request session has been initialized.')
         global default_headers
         default_headers = _get_default_headers(common_headers)
@@ -55,16 +84,17 @@ class SiteUtil(object):
             proxies = {"http"  : proxy_url, "https" : proxy_url}
         if headers is None:
             headers = default_headers
-        if post_data is None:
-            if verify == None:
-                res = cls.session.get(url, headers=headers, proxies=proxies, cookies=cookies, timeout=timeout)
+        with request_slot(url, timeout=timeout):
+            if post_data is None:
+                if verify == None:
+                    res = cls.session.get(url, headers=headers, proxies=proxies, cookies=cookies, timeout=timeout)
+                else:
+                    res = cls.session.get(url, headers=headers, proxies=proxies, cookies=cookies, timeout=timeout, verify=verify)
             else:
-                res = cls.session.get(url, headers=headers, proxies=proxies, cookies=cookies, timeout=timeout, verify=verify)
-        else:
-            if verify == None:
-                res = cls.session.post(url, headers=headers, proxies=proxies, data=post_data, cookies=cookies, timeout=timeout)
-            else:
-                res = cls.session.post(url, headers=headers, proxies=proxies, data=post_data, cookies=cookies, timeout=timeout, verify=verify)
+                if verify == None:
+                    res = cls.session.post(url, headers=headers, proxies=proxies, data=post_data, cookies=cookies, timeout=timeout)
+                else:
+                    res = cls.session.post(url, headers=headers, proxies=proxies, data=post_data, cookies=cookies, timeout=timeout, verify=verify)
         if not 300 > res.status_code > 199:
             if ssrf_safe:
                 logger.warning('Remote media HTTP status: %s', res.status_code)
@@ -810,18 +840,35 @@ def deep_get(obj: dict, keys: Sequence) -> Any:
     return obj
 
 
-def get_default_headers(user_headers: str) -> dict:
-    headers = default_headers.copy()
-    try:
-        if user_headers.strip():
-            parsed_user_headers = {
-                key.lower() if isinstance(key, str) else key: value
-                for key, value in json.loads(user_headers).items()
-            }
-            headers.update(parsed_user_headers)
-    except Exception:
-        logger.warning(f'헤더 값을 확인하세요: {user_headers}')
-    return headers
+def parse_configured_headers(value: str | dict | None) -> dict[str, str | None] | None:
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            logger.warning('HTTP 헤더 설정에 올바른 JSON을 입력하세요.')
+            return None
+    elif value is None:
+        return None
+    if not isinstance(value, dict) or not all(
+        isinstance(key, str) and (isinstance(header, str) or header is None)
+        for key, header in value.items()
+    ):
+        logger.warning('HTTP 헤더 설정은 문자열 키와 문자열 또는 null 값을 갖는 JSON 객체여야 합니다.')
+        return None
+    return {key.lower(): header for key, header in value.items()}
+
+
+def merge_configured_headers(
+    base: Mapping[str, str | None], configured: Mapping[str, str | None] | None
+) -> dict[str, str | None]:
+    """null을 HTTP 클라이언트까지 전달해 기본 헤더의 재삽입을 막는다."""
+    return {**base, **(configured or {})}
+
+
+def get_default_headers(user_headers: str | None) -> dict[str, str | None]:
+    return merge_configured_headers(default_headers or {}, parse_configured_headers(user_headers))
 
 
 def _get_latest_chrome() -> str:
@@ -842,9 +889,91 @@ def _get_latest_chrome() -> str:
     return default_version
 
 
-def _get_default_headers(default: dict | None = None) -> dict:
+def _get_session_thread() -> str | None:
+    if gevent_monkey is None:
+        return None
+    # curl_cffi는 Curl 핸들을 threading.local()로 분리하므로 threading도 함께 패치되어야 함.
+    # Python 3의 gevent patch_all()은 'thread'가 아니라 'threading'/'_thread'를 패치함.
+    if gevent_monkey.is_module_patched('socket') and gevent_monkey.is_module_patched('threading'):
+        return 'gevent'
+    return None
+
+
+def create_curl_session(**kwds: Any) -> curl_requests.Session:
+    """gevent 환경의 기본 스레드 모드를 적용한 curl_cffi 세션을 반환한다.
+
+    호출자가 thread를 생략하면 gevent 환경에서 'gevent'를 사용한다.
+    명시한 값은 None을 포함해 그대로 전달한다.
+    """
+    if 'impersonate' not in kwds:
+        kwds['impersonate'] = _get_latest_chrome()
+    if 'thread' in kwds:
+        return curl_requests.Session(**kwds)
+
+    thread = _get_session_thread()
+    if thread is not None:
+        kwds['thread'] = thread
+        try:
+            return curl_requests.Session(**kwds)
+        except TypeError:
+            logger.warning("curl_cffi의 gevent 세션 생성에 실패해 thread 인자 없이 다시 시도합니다.")
+            kwds.pop('thread', None)
+    return curl_requests.Session(**kwds)
+
+
+def _normalize_concurrency(value: int | str | None, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return max(minimum, min(maximum, default))
+    return max(minimum, min(maximum, parsed))
+
+
+def _configure_request_limits(max_concurrency: int | str | None, host_concurrency: int | str | None) -> None:
+    global _GLOBAL_CONCURRENCY_LIMIT, _HOST_CONCURRENCY_LIMIT
+    global_limit = _normalize_concurrency(max_concurrency, _DEFAULT_GLOBAL_CONCURRENCY, 1, _MAX_GLOBAL_CONCURRENCY)
+    host_limit = _normalize_concurrency(host_concurrency, _DEFAULT_HOST_CONCURRENCY, 1, global_limit)
+    with _REQUEST_COND:
+        _GLOBAL_CONCURRENCY_LIMIT = global_limit
+        _HOST_CONCURRENCY_LIMIT = host_limit
+        _REQUEST_COND.notify_all()
+
+
+@contextlib.contextmanager
+def request_slot(
+    url: str, *, timeout: float | tuple[float, float] | None = None
+) -> Generator[None, None, None]:
+    """전송 타임아웃과 별도로 공용 슬롯의 대기 시간을 제한한다."""
+    global _GLOBAL_ACTIVE
+    host_key = (urllib.parse.urlsplit(url).hostname or '').lower()
+    wait_seconds = sum(timeout) if isinstance(timeout, tuple) else timeout
+    deadline = monotonic() + (wait_seconds or _DEFAULT_SLOT_TIMEOUT)
+    with _REQUEST_COND:
+        while (
+            _GLOBAL_ACTIVE >= _GLOBAL_CONCURRENCY_LIMIT
+            or _HOST_ACTIVE.get(host_key, 0) >= _HOST_CONCURRENCY_LIMIT
+        ):
+            remaining = deadline - monotonic()
+            if remaining <= 0 or not _REQUEST_COND.wait(remaining) or monotonic() >= deadline:
+                raise TimeoutError(f'HTTP 요청 슬롯 대기 시간 초과: host={host_key}')
+        _GLOBAL_ACTIVE += 1
+        _HOST_ACTIVE[host_key] = _HOST_ACTIVE.get(host_key, 0) + 1
+    try:
+        yield
+    finally:
+        with _REQUEST_COND:
+            _GLOBAL_ACTIVE -= 1
+            remaining = _HOST_ACTIVE.get(host_key, 1) - 1
+            if remaining > 0:
+                _HOST_ACTIVE[host_key] = remaining
+            else:
+                _HOST_ACTIVE.pop(host_key, None)
+            _REQUEST_COND.notify_all()
+
+
+def _get_default_headers(default: str | dict | None = None) -> dict[str, str | None]:
     data = {}
-    with curl_requests.Session(impersonate=_get_latest_chrome()) as session:
+    with create_curl_session() as session:
         response = None
         header_url = "https://postman-echo.com/headers"
         try:
@@ -857,20 +986,11 @@ def _get_default_headers(default: dict | None = None) -> dict:
             if response:
                 logger.error(f"{response.status_code} {response.text=}")
 
-    headers = data.get("headers") or {}
-    headers.pop("host", None)
-    headers.pop("accept-encoding", None)
-    for key in list(headers.keys()):
-        if isinstance(key, str) and key.startswith("x-"):
-            headers.pop(key, None)
-    if not headers:
-        logger.warning("파싱된 헤더값이 없습니다.")
-    logger.debug(f"raw headers={headers}")
-    if isinstance(default, dict):
-        headers.update(default)
-    headers = {
-        key.lower() if isinstance(key, str) else key: value
-        for key, value in headers.items()
+    headers = parse_configured_headers(data.get("headers")) or {}
+    echo_headers = {
+        key: value for key, value in headers.items()
+        if key not in ("host", "accept-encoding") and not key.startswith("x-")
     }
-    logger.debug(f"default headers={headers}")
-    return headers
+    if not echo_headers:
+        logger.warning("파싱된 헤더값이 없습니다.")
+    return merge_configured_headers(echo_headers, parse_configured_headers(default))

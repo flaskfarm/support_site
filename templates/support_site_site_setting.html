@@ -122,6 +122,8 @@
 {{ macros.m_tab_content_start('common', false) }}
 {{ macros.setting_input_textarea('site_common_headers', 'HTTP 기본 헤더', value=arg['site_common_headers'], row='6', desc=['HTTP 헤더를 지정하지 않은 사이트는 이 값을 사용', '형식: JSON']) }}
 {{ macros.setting_input_textarea('site_common_loose_match_shows', '느슨한 매칭 적용 TV 쇼', value=arg['site_common_loose_match_shows'], row='6', desc=['Daum의 TV 쇼와 OTT의 TV 쇼를 매칭할 때 느슨한 조건을 적용해야 하는 TV 쇼의 Daum 코드(KD1234) 목록', '느슨한 조건: 제목 일치', '엄격한 조건: 제목 일치 그리고 첫 방영일 또는 스튜디오 일치', '구분: 공백/줄바꿈/콤마/파이프', ]) }}
+{{ macros.setting_input_int('site_common_max_concurrency', '전체 동시 요청 상한', value=arg['site_common_max_concurrency'], min=1, max=8, desc=['SiteUtil 공용 세션의 전체 동시 HTTP 요청 수 상한', 'gevent 기본 threadpool_size(10) 미만 권장. 기본값 6']) }}
+{{ macros.setting_input_int('site_common_host_concurrency', '호스트별 동시 요청 상한', value=arg['site_common_host_concurrency'], min=1, max=8, desc=['동일 호스트에 대한 동시 HTTP 요청 수 상한 (차단/429 방지)', '전체 동시 요청 상한 이하로 자동 제한됨. 기본값 2']) }}
 {{ macros.m_tab_content_end() }}
 
 </form>

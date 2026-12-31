@@ -28,8 +28,7 @@ class SiteMelon(object):
 
     @classmethod
     def initialize(cls, headers: str = None, common_headers: str = None) -> None:
-        cls.default_headers = get_default_headers(headers if headers else common_headers)
-
+        cls.default_headers = get_default_headers(headers or common_headers)
 
     @classmethod
     def base_search(cls, mode, keyword):
